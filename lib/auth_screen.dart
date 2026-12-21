@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'home_screen.dart';
+
 class AuthScreen extends StatefulWidget {
   const AuthScreen({super.key});
 
@@ -35,10 +37,16 @@ class _AuthScreenState extends State<AuthScreen> {
 
   void _submit() {
     if (!_formKey.currentState!.validate()) return;
-    // TODO: connect real authentication here.
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Form is valid. Sign-in is not connected yet.'),
+    final emailName = _email.text.trim().split('@').first;
+    final displayName = !_isLogin && _name.text.trim().isNotEmpty
+        ? _name.text.trim()
+        : emailName.isNotEmpty
+        ? emailName
+        : 'Alex';
+
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute<void>(
+        builder: (_) => HomeScreen(userName: displayName),
       ),
     );
   }
@@ -92,9 +100,8 @@ class _AuthScreenState extends State<AuthScreen> {
                       autocorrect: false,
                       decoration: const InputDecoration(labelText: 'Email'),
                       validator: (v) =>
-                          RegExp(
-                            r'^[^@\s]+@[^@\s]+\.[^@\s]+$',
-                          ).hasMatch(v!.trim())
+                          RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
+                              .hasMatch(v!.trim())
                           ? null
                           : 'Enter a valid email',
                     ),
