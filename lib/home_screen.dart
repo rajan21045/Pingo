@@ -1503,6 +1503,28 @@ class _ProfilePageState extends State<_ProfilePage> {
     return '${parts.first[0]}${parts.last[0]}'.toUpperCase();
   }
 
+  Widget _detailRow(IconData icon, String label, String value) {
+    final colors = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(
+        children: [
+          Icon(icon, size: 18, color: colors.onSurfaceVariant),
+          const SizedBox(width: 10),
+          Text(label, style: TextStyle(color: colors.onSurfaceVariant)),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              value.isEmpty ? 'Not added' : value,
+              textAlign: TextAlign.end,
+              style: const TextStyle(fontWeight: FontWeight.w600),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _editPersonalInformation() async {
     final result = await showDialog<_PersonalInformationResult>(
       context: context,
@@ -1728,29 +1750,42 @@ class _ProfilePageState extends State<_ProfilePage> {
     );
   }
 
-  Future<void> _showPaymentMethods() async {
-    final uid = FirebaseAuth.instance.currentUser?.uid ?? 'guest';
-    final preferences = await SharedPreferences.getInstance();
-    final savedName =
-        preferences.getString('pingo_${uid}_payment_name') ?? '';
-    final savedLast4 =
-        preferences.getString('pingo_${uid}_payment_last4') ?? '';
-    if (!mounted) return;
+  Future<void> _showDataPrivacy() async {
     await showModalBottomSheet<void>(
       context: context,
-      isScrollControlled: true,
       showDragHandle: true,
-      builder: (_) => _PaymentMethodsSheet(
-        initialName: savedName,
-        initialLast4: savedLast4,
-        onSave: (name, last4) async {
-          await preferences.setString('pingo_${uid}_payment_name', name);
-          await preferences.setString('pingo_${uid}_payment_last4', last4);
-        },
-        onRemove: () async {
-          await preferences.remove('pingo_${uid}_payment_name');
-          await preferences.remove('pingo_${uid}_payment_last4');
-        },
+      isScrollControlled: true,
+      builder: (sheetContext) => SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Data & privacy',
+                style: Theme.of(context).textTheme.titleLarge
+                    ?.copyWith(fontWeight: FontWeight.w800),
+              ),
+              const SizedBox(height: 12),
+              const ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(Icons.phone_android_rounded),
+                title: Text('Stored by the app on this device'),
+                subtitle: Text(
+                  'Balance, transactions, budgets and profile details.',
+                ),
+              ),
+              const ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(Icons.cloud_outlined),
+                title: Text('Handled by Firebase'),
+                subtitle: Text(
+                  'Your sign-in account: name and email.',
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -1876,10 +1911,21 @@ class _ProfilePageState extends State<_ProfilePage> {
                       const SizedBox(height: 4),
                       Text(
                         email,
+                        textAlign: TextAlign.center,
                         style: text.bodyMedium?.copyWith(
                           color: colors.onSurfaceVariant,
                         ),
                       ),
+                      const SizedBox(height: 14),
+                      Divider(color: colors.outlineVariant),
+                      _detailRow(Icons.phone_outlined, 'Phone', _phone),
+                      _detailRow(
+                        Icons.cake_outlined,
+                        'Date of birth',
+                        _readableDate(_dateOfBirth),
+                      ),
+                      _detailRow(Icons.home_outlined, 'Address', _address),
+                      _detailRow(Icons.public_rounded, 'Country', _country),
                     ],
                   ),
                 ),
@@ -1964,6 +2010,34 @@ class _ProfilePageState extends State<_ProfilePage> {
   }
 }
 
+const _monthNames = [
+  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+];
+
+/// Reads a saved DD/MM/YYYY date. Returns null if it is not a real date.
+DateTime? _parseDate(String value) {
+  final match = RegExp(r'^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$')
+      .firstMatch(value.trim());
+  if (match == null) return null;
+  final day = int.parse(match.group(1)!);
+  final month = int.parse(match.group(2)!);
+  final year = int.parse(match.group(3)!);
+  final date = DateTime(year, month, day);
+  if (date.day != day || date.month != month) return null;
+  return date;
+}
+
+String _storedDate(DateTime date) =>
+    '${date.day.toString().padLeft(2, '0')}/'
+    '${date.month.toString().padLeft(2, '0')}/${date.year}';
+
+String _readableDate(String value) {
+  final date = _parseDate(value);
+  if (date == null) return value;
+  return '${date.day} ${_monthNames[date.month - 1]} ${date.year}';
+}
+
 class _PersonalInformationResult {
   const _PersonalInformationResult({
     required this.name,
@@ -2029,6 +2103,23 @@ class _EditPersonalInformationDialogState
     super.dispose();
   }
 
+  Future<void> _pickDateOfBirth() async {
+    final now = DateTime.now();
+    final first = DateTime(1900);
+    var initial = _parseDate(_dateOfBirth.text) ?? DateTime(2005);
+    if (initial.isBefore(first) || initial.isAfter(now)) {
+      initial = DateTime(2005);
+    }
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: initial,
+      firstDate: first,
+      lastDate: now,
+    );
+    if (picked == null || !mounted) return;
+    _dateOfBirth.text = _storedDate(picked);
+  }
+
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
@@ -2064,10 +2155,12 @@ class _EditPersonalInformationDialogState
                 const SizedBox(height: 12),
                 TextFormField(
                   controller: _dateOfBirth,
-                  keyboardType: TextInputType.datetime,
+                  readOnly: true,
+                  onTap: _pickDateOfBirth,
                   decoration: const InputDecoration(
                     labelText: 'Date of birth',
                     hintText: 'DD/MM/YYYY',
+                    suffixIcon: Icon(Icons.calendar_today_rounded),
                   ),
                 ),
                 const SizedBox(height: 12),
@@ -2159,117 +2252,6 @@ class _ProfileMenuTile extends StatelessWidget {
       trailing: Icon(
         Icons.chevron_right_rounded,
         color: colors.onSurfaceVariant,
-      ),
-    );
-  }
-}
-
-class _PaymentMethodsSheet extends StatefulWidget {
-  const _PaymentMethodsSheet({
-    required this.initialName,
-    required this.initialLast4,
-    required this.onSave,
-    required this.onRemove,
-  });
-
-  final String initialName;
-  final String initialLast4;
-  final Future<void> Function(String name, String last4) onSave;
-  final Future<void> Function() onRemove;
-
-  @override
-  State<_PaymentMethodsSheet> createState() => _PaymentMethodsSheetState();
-}
-
-class _PaymentMethodsSheetState extends State<_PaymentMethodsSheet> {
-  late final TextEditingController _name;
-  late final TextEditingController _last4;
-  final _formKey = GlobalKey<FormState>();
-
-  @override
-  void initState() {
-    super.initState();
-    _name = TextEditingController(text: widget.initialName);
-    _last4 = TextEditingController(text: widget.initialLast4);
-  }
-
-  @override
-  void dispose() {
-    _name.dispose();
-    _last4.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return SafeArea(
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(
-          20,
-          8,
-          20,
-          24 + MediaQuery.viewInsetsOf(context).bottom,
-        ),
-        child: Form(
-          key: _formKey,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Payment method',
-                style: Theme.of(context).textTheme.titleLarge
-                    ?.copyWith(fontWeight: FontWeight.w800),
-              ),
-              const SizedBox(height: 16),
-              TextFormField(
-                controller: _name,
-                textCapitalization: TextCapitalization.words,
-                decoration: const InputDecoration(
-                  labelText: 'Card name',
-                  hintText: 'Personal card',
-                ),
-                validator: (value) =>
-                    value!.trim().isEmpty ? 'Enter a card name' : null,
-              ),
-              const SizedBox(height: 12),
-              TextFormField(
-                controller: _last4,
-                keyboardType: TextInputType.number,
-                maxLength: 4,
-                decoration: const InputDecoration(
-                  labelText: 'Last 4 digits',
-                  counterText: '',
-                ),
-                validator: (value) => value!.length != 4
-                    ? 'Enter exactly 4 digits'
-                    : null,
-              ),
-              const SizedBox(height: 16),
-              FilledButton(
-                onPressed: () async {
-                  if (!_formKey.currentState!.validate()) return;
-                  await widget.onSave(_name.text.trim(), _last4.text.trim());
-                  if (!context.mounted) return;
-                  Navigator.of(context).pop();
-                },
-                style: FilledButton.styleFrom(
-                  minimumSize: const Size.fromHeight(48),
-                ),
-                child: const Text('Save card'),
-              ),
-              if (widget.initialLast4.isNotEmpty)
-                TextButton(
-                  onPressed: () async {
-                    await widget.onRemove();
-                    if (!context.mounted) return;
-                    Navigator.of(context).pop();
-                  },
-                  child: const Text('Remove card'),
-                ),
-            ],
-          ),
-        ),
       ),
     );
   }

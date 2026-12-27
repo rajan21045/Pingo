@@ -84,7 +84,7 @@ class _PingoAppState extends State<PingoApp> {
       darkTheme: theme(Brightness.dark),
       themeMode: _themeMode,
       home: StreamBuilder<User?>(
-        stream: FirebaseAuth.instance.authStateChanges(),
+        stream: FirebaseAuth.instance.userChanges(),
         builder: (context, snapshot) {
           final user = snapshot.data;
           if (snapshot.connectionState == ConnectionState.waiting) {
