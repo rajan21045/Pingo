@@ -22,7 +22,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Available balance'), findsOneWidget);
-    expect(find.text('\$0.00'), findsOneWidget);
+    expect(find.text('NPR 0.00'), findsOneWidget);
     expect(find.text('No recent activity'), findsOneWidget);
     expect(find.text('Alex'), findsOneWidget);
   });
@@ -35,13 +35,13 @@ void main() {
     await tester.tap(find.text('Log in'));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Add money'));
+    await tester.tap(find.text('Add income'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const Key('add-money-amount')), '25.50');
     await tester.tap(find.text('Add'));
     await tester.pumpAndSettle();
 
-    expect(find.text('\$25.50'), findsOneWidget);
-    expect(find.text('Money added'), findsOneWidget);
+    expect(find.text('NPR 25.50'), findsOneWidget);
+    expect(find.text('Income added'), findsOneWidget);
   });
 }
