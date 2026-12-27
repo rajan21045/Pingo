@@ -1,6 +1,5 @@
 import 'package:material_ui/material_ui.dart';
-
-import 'home_screen.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 
 class AuthScreen extends StatefulWidget {
   const AuthScreen({super.key});
@@ -18,6 +17,8 @@ class _AuthScreenState extends State<AuthScreen> {
 
   bool _isLogin = true;
   bool _hidePassword = true;
+  bool _isSubmitting = false;
+  String? _errorMessage;
 
   @override
   void dispose() {
@@ -35,20 +36,60 @@ class _AuthScreenState extends State<AuthScreen> {
     setState(() => _isLogin = !_isLogin);
   }
 
-  void _submit() {
+  Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
-    final emailName = _email.text.trim().split('@').first;
-    final displayName = !_isLogin && _name.text.trim().isNotEmpty
-        ? _name.text.trim()
-        : emailName.isNotEmpty
-        ? emailName
-        : 'Alex';
+    setState(() {
+      _isSubmitting = true;
+      _errorMessage = null;
+    });
 
-    Navigator.of(context).pushReplacement(
-      MaterialPageRoute<void>(
-        builder: (_) => HomeScreen(userName: displayName),
-      ),
-    );
+    try {
+      final email = _email.text.trim();
+      final password = _password.text;
+
+      if (_isLogin) {
+        await FirebaseAuth.instance.signInWithEmailAndPassword(
+          email: email,
+          password: password,
+        );
+      } else {
+        final credential = await FirebaseAuth.instance
+            .createUserWithEmailAndPassword(email: email, password: password);
+        await credential.user?.updateDisplayName(_name.text.trim());
+        await credential.user?.reload();
+      }
+    } on FirebaseAuthException catch (error) {
+      setState(() => _errorMessage = _authErrorMessage(error));
+    } catch (_) {
+      setState(
+        () => _errorMessage = 'Could not complete authentication. Try again.',
+      );
+    } finally {
+      if (mounted) setState(() => _isSubmitting = false);
+    }
+  }
+
+  String _authErrorMessage(FirebaseAuthException error) {
+    switch (error.code) {
+      case 'invalid-email':
+        return 'Enter a valid email address.';
+      case 'user-disabled':
+        return 'This account has been disabled.';
+      case 'user-not-found':
+      case 'invalid-credential':
+      case 'wrong-password':
+        return 'Email or password is incorrect.';
+      case 'email-already-in-use':
+        return 'An account already exists with this email.';
+      case 'weak-password':
+        return 'Use a stronger password.';
+      case 'too-many-requests':
+        return 'Too many attempts. Try again later.';
+      case 'network-request-failed':
+        return 'Check your internet connection.';
+      default:
+        return error.message ?? 'Authentication failed. Try again.';
+    }
   }
 
   @override
@@ -151,12 +192,26 @@ class _AuthScreenState extends State<AuthScreen> {
                       ),
                     ],
                     const SizedBox(height: 24),
+                    if (_errorMessage != null) ...[
+                      Text(
+                        _errorMessage!,
+                        textAlign: TextAlign.center,
+                        style: text.bodyMedium?.copyWith(color: colors.error),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
                     FilledButton(
-                      onPressed: _submit,
+                      onPressed: _isSubmitting ? null : _submit,
                       style: FilledButton.styleFrom(
                         minimumSize: const Size.fromHeight(52),
                       ),
-                      child: Text(_isLogin ? 'Log in' : 'Sign up'),
+                      child: _isSubmitting
+                          ? const SizedBox(
+                              width: 20,
+                              height: 20,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : Text(_isLogin ? 'Log in' : 'Sign up'),
                     ),
                     const SizedBox(height: 8),
                     TextButton(

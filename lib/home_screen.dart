@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key, required this.userName});
@@ -172,6 +173,11 @@ class _HomeScreenState extends State<HomeScreen> {
                       smallSize: 8,
                       child: Icon(Icons.notifications_none_rounded),
                     ),
+                  ),
+                  IconButton(
+                    onPressed: () => FirebaseAuth.instance.signOut(),
+                    tooltip: 'Sign out',
+                    icon: const Icon(Icons.logout_rounded),
                   ),
                 ],
               ),

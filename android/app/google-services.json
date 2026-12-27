@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "488570636664",
+    "project_id": "pingo-ce47b",
+    "storage_bucket": "pingo-ce47b.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:488570636664:android:3ea59cc5c2de831ad4608d",
+        "android_client_info": {
+          "package_name": "com.rajan21045.pingo"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCju0bbIFfdwzcFyLUNwslODXylJp98-3U"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
