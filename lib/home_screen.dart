@@ -8,9 +8,16 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key, required this.userName});
+  const HomeScreen({
+    super.key,
+    required this.userName,
+    required this.themeMode,
+    required this.onThemeModeChanged,
+  });
 
   final String userName;
+  final ThemeMode themeMode;
+  final ValueChanged<ThemeMode> onThemeModeChanged;
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -20,7 +27,10 @@ class _HomeScreenState extends State<HomeScreen> {
   int _selectedIndex = 0;
   double _balance = 0;
   bool _balanceVisible = true;
+  bool _isLoading = true;
+  String? _loadError;
   final List<_Transaction> _transactions = [];
+  final List<_Budget> _budgets = [];
   final FlutterLocalNotificationsPlugin _notifications =
       FlutterLocalNotificationsPlugin();
 
@@ -37,12 +47,15 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _loadSavedData() async {
-    final preferences = await SharedPreferences.getInstance();
-    final savedBalance = preferences.getDouble('${_storageKey}_balance');
-    final savedTransactions =
-        preferences.getStringList('${_storageKey}_transactions') ?? [];
+    try {
+      final preferences = await SharedPreferences.getInstance();
+      final savedBalance = preferences.getDouble('${_storageKey}_balance');
+      final savedTransactions =
+          preferences.getStringList('${_storageKey}_transactions') ?? [];
+      final savedBudgets =
+          preferences.getStringList('${_storageKey}_budgets') ?? [];
 
-    final transactions = savedTransactions
+      final transactions = savedTransactions
         .map((item) {
           try {
             final json = jsonDecode(item) as Map<String, dynamic>;
@@ -60,14 +73,40 @@ class _HomeScreenState extends State<HomeScreen> {
         })
         .whereType<_Transaction>()
         .toList();
+    final budgets = savedBudgets
+        .map((item) {
+          try {
+            final json = jsonDecode(item) as Map<String, dynamic>;
+            return _Budget(
+              category: json['category'] as String,
+              amount: (json['amount'] as num).toDouble(),
+            );
+          } catch (_) {
+            return null;
+          }
+        })
+        .whereType<_Budget>()
+        .toList();
 
-    if (!mounted) return;
-    setState(() {
-      _balance = savedBalance ?? 0;
-      _transactions
-        ..clear()
-        ..addAll(transactions);
-    });
+      if (!mounted) return;
+      setState(() {
+        _balance = savedBalance ?? 0;
+        _transactions
+          ..clear()
+          ..addAll(transactions);
+        _budgets
+          ..clear()
+          ..addAll(budgets);
+        _isLoading = false;
+        _loadError = null;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        _loadError = 'Could not load saved data';
+      });
+    }
   }
 
   Future<void> _saveData() async {
@@ -87,6 +126,45 @@ class _HomeScreenState extends State<HomeScreen> {
             }),
           )
           .toList(),
+    );
+    await preferences.setStringList(
+      '${_storageKey}_budgets',
+      _budgets
+          .map(
+            (budget) => jsonEncode({
+              'category': budget.category,
+              'amount': budget.amount,
+            }),
+          )
+          .toList(),
+    );
+  }
+
+  void _showUndo({
+    required double previousBalance,
+    required List<_Transaction> previousTransactions,
+    required List<_Budget> previousBudgets,
+    required String message,
+  }) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message),
+        action: SnackBarAction(
+          label: 'Undo',
+          onPressed: () {
+            setState(() {
+              _balance = previousBalance;
+              _transactions
+                ..clear()
+                ..addAll(previousTransactions);
+              _budgets
+                ..clear()
+                ..addAll(previousBudgets);
+            });
+            _saveData();
+          },
+        ),
+      ),
     );
   }
 
@@ -184,6 +262,8 @@ class _HomeScreenState extends State<HomeScreen> {
       return;
     }
 
+    final previousBalance = _balance;
+    final previousTransactions = List<_Transaction>.of(_transactions);
     setState(() {
       _balance += amount;
       _transactions.insert(
@@ -199,6 +279,12 @@ class _HomeScreenState extends State<HomeScreen> {
       );
     });
     await _saveData();
+    _showUndo(
+      previousBalance: previousBalance,
+      previousTransactions: previousTransactions,
+      previousBudgets: List<_Budget>.of(_budgets),
+      message: 'Income added',
+    );
     await _showNotification(
       'Income added',
       'NPR ${_formatAmount(amount)} was added to Pingo.',
@@ -212,6 +298,8 @@ class _HomeScreenState extends State<HomeScreen> {
     );
     if (result == null || !mounted) return;
 
+    final previousBalance = _balance;
+    final previousTransactions = List<_Transaction>.of(_transactions);
     setState(() {
       _balance -= result.amount;
       _transactions.insert(
@@ -227,10 +315,246 @@ class _HomeScreenState extends State<HomeScreen> {
       );
     });
     await _saveData();
+    _showUndo(
+      previousBalance: previousBalance,
+      previousTransactions: previousTransactions,
+      previousBudgets: List<_Budget>.of(_budgets),
+      message: 'Expense recorded',
+    );
     await _showNotification(
       'Expense recorded',
       '${result.title}: NPR ${_formatAmount(result.amount)}',
     );
+  }
+
+  Future<void> _showAddBudgetDialog() async {
+    final result = await showDialog<_BudgetResult>(
+      context: context,
+      builder: (_) => const _AddBudgetDialog(),
+    );
+    if (result == null || !mounted) return;
+
+    final previousBudgets = List<_Budget>.of(_budgets);
+    setState(() {
+      _budgets.removeWhere((budget) => budget.category == result.category);
+      _budgets.add(_Budget(category: result.category, amount: result.amount));
+    });
+    await _saveData();
+    _showUndo(
+      previousBalance: _balance,
+      previousTransactions: List<_Transaction>.of(_transactions),
+      previousBudgets: previousBudgets,
+      message: 'Budget updated',
+    );
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          '${result.category} budget set to NPR ${_formatAmount(result.amount)}',
+        ),
+      ),
+    );
+  }
+
+  Future<void> _editBudget(_Budget budget) async {
+    final controller =
+        TextEditingController(text: budget.amount.toStringAsFixed(2));
+    final amountText = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text('Edit ${budget.category} budget'),
+        content: TextField(
+          key: const Key('edit-budget-amount'),
+          controller: controller,
+          autofocus: true,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          decoration: const InputDecoration(
+            labelText: 'Budget amount',
+            prefixText: 'NPR ',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () =>
+                Navigator.pop(dialogContext, controller.text.trim()),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    final amount = double.tryParse(amountText ?? '');
+    if (amount == null || amount <= 0 || !mounted) return;
+    final previousBudgets = List<_Budget>.of(_budgets);
+    setState(() {
+      final index =
+          _budgets.indexWhere((item) => item.category == budget.category);
+      if (index >= 0) {
+        _budgets[index] = _Budget(category: budget.category, amount: amount);
+      }
+    });
+    await _saveData();
+    _showUndo(
+      previousBalance: _balance,
+      previousTransactions: List<_Transaction>.of(_transactions),
+      previousBudgets: previousBudgets,
+      message: '${budget.category} budget updated',
+    );
+  }
+
+  Future<void> _editTransaction(_Transaction transaction) async {
+    final isIncome = transaction.amount.startsWith('+');
+    final amount = double.tryParse(
+          transaction.amount.replaceAll(RegExp(r'[^\d.]'), ''),
+        ) ??
+        0;
+    final amountController =
+        TextEditingController(text: amount.toStringAsFixed(2));
+    final titleController =
+        TextEditingController(text: isIncome ? 'Income' : transaction.title);
+    String category = transaction.subtitle;
+
+    final result = await showDialog<_EditTransactionResult>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: Text(isIncome ? 'Edit income' : 'Edit expense'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (!isIncome)
+                  TextField(
+                    key: const Key('edit-expense-title'),
+                    controller: titleController,
+                    decoration: const InputDecoration(labelText: 'Expense name'),
+                  ),
+                const SizedBox(height: 12),
+                TextField(
+                  key: const Key('edit-transaction-amount'),
+                  controller: amountController,
+                  keyboardType:
+                      const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(
+                    labelText: 'Amount',
+                    prefixText: 'NPR ',
+                  ),
+                ),
+                if (!isIncome) ...[
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String>(
+                    initialValue: category,
+                    decoration: const InputDecoration(labelText: 'Category'),
+                    items: const [
+                      DropdownMenuItem(value: 'Food', child: Text('Food')),
+                      DropdownMenuItem(
+                        value: 'Transport',
+                        child: Text('Transport'),
+                      ),
+                      DropdownMenuItem(
+                        value: 'Education',
+                        child: Text('Education'),
+                      ),
+                      DropdownMenuItem(
+                        value: 'Shopping',
+                        child: Text('Shopping'),
+                      ),
+                      DropdownMenuItem(value: 'Bills', child: Text('Bills')),
+                      DropdownMenuItem(value: 'Other', child: Text('Other')),
+                    ],
+                    onChanged: (value) =>
+                        setDialogState(() => category = value ?? 'Other'),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () {
+                final newAmount =
+                    double.tryParse(amountController.text.trim());
+                if (newAmount == null || newAmount <= 0) return;
+                Navigator.pop(
+                  dialogContext,
+                  _EditTransactionResult(
+                    title: titleController.text.trim(),
+                    category: category,
+                    amount: newAmount,
+                  ),
+                );
+              },
+              child: const Text('Save'),
+            ),
+          ],
+        ),
+      ),
+    );
+    amountController.dispose();
+    titleController.dispose();
+    if (result == null || !mounted) return;
+
+    final previousBalance = _balance;
+    final previousTransactions = List<_Transaction>.of(_transactions);
+    setState(() {
+      if (isIncome) {
+        _balance -= amount;
+        _balance += result.amount;
+      } else {
+        _balance += amount;
+        _balance -= result.amount;
+      }
+      final index = _transactions.indexOf(transaction);
+      if (index >= 0) {
+        _transactions[index] = isIncome
+            ? _Transaction(
+                title: 'Income updated',
+                subtitle: 'Money in',
+                amount: '+NPR ${_formatAmount(result.amount)}',
+                icon: Icons.arrow_downward_rounded,
+                color: const Color(0xFF16A34A),
+                date: transaction.date,
+              )
+            : _Transaction(
+                title: result.title.isEmpty ? 'Expense' : result.title,
+                subtitle: result.category,
+                amount: '-NPR ${_formatAmount(result.amount)}',
+                icon: Icons.arrow_upward_rounded,
+                color: const Color(0xFFDC2626),
+                date: transaction.date,
+              );
+      }
+    });
+    await _saveData();
+    _showUndo(
+      previousBalance: previousBalance,
+      previousTransactions: previousTransactions,
+      previousBudgets: List<_Budget>.of(_budgets),
+      message: 'Transaction updated',
+    );
+  }
+
+  double _spentInCategory(String category) {
+    var spent = 0.0;
+    for (final transaction in _transactions) {
+      if (transaction.amount.startsWith('-') &&
+          transaction.subtitle == category) {
+        spent +=
+            double.tryParse(
+              transaction.amount.replaceAll(RegExp(r'[^\d.]'), ''),
+            ) ??
+            0;
+      }
+    }
+    return spent;
   }
 
   String _formatAmount(double amount) {
@@ -272,15 +596,21 @@ class _HomeScreenState extends State<HomeScreen> {
           index: _selectedIndex,
           children: [
             _buildDashboard(context),
-            const _PlaceholderPage(
-              title: 'Activity',
-              icon: Icons.receipt_long_rounded,
+            _ActivityPage(
+              transactions: _transactions,
+              onEdit: _editTransaction,
             ),
-            const _PlaceholderPage(
-              title: 'Cards',
-              icon: Icons.credit_card_rounded,
+            _InsightsPage(
+              transactions: _transactions,
+              budgets: _budgets,
+              balance: _balance,
+              formatAmount: _formatAmount,
             ),
-            _ProfilePage(userName: widget.userName),
+            _ProfilePage(
+              userName: widget.userName,
+              themeMode: widget.themeMode,
+              onThemeModeChanged: widget.onThemeModeChanged,
+            ),
           ],
         ),
       ),
@@ -299,9 +629,9 @@ class _HomeScreenState extends State<HomeScreen> {
             label: 'Activity',
           ),
           NavigationDestination(
-            icon: Icon(Icons.credit_card_outlined),
-            selectedIcon: Icon(Icons.credit_card_rounded),
-            label: 'Cards',
+            icon: Icon(Icons.insights_outlined),
+            selectedIcon: Icon(Icons.insights_rounded),
+            label: 'Insights',
           ),
           NavigationDestination(
             icon: Icon(Icons.person_outline_rounded),
@@ -316,6 +646,31 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _buildDashboard(BuildContext context) {
     final text = Theme.of(context).textTheme;
     final colors = Theme.of(context).colorScheme;
+    if (_isLoading) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (_loadError != null) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(_loadError!, style: text.titleMedium),
+            const SizedBox(height: 12),
+            FilledButton.icon(
+              onPressed: () {
+                setState(() {
+                  _isLoading = true;
+                  _loadError = null;
+                });
+                _loadSavedData();
+              },
+              icon: const Icon(Icons.refresh_rounded),
+              label: const Text('Retry'),
+            ),
+          ],
+        ),
+      );
+    }
     final firstName = widget.userName
         .split(RegExp(r'[\s._-]+'))
         .first
@@ -416,14 +771,20 @@ class _HomeScreenState extends State<HomeScreen> {
                       icon: Icons.pie_chart_outline_rounded,
                       label: 'Budget',
                       color: Color(0xFF7C3AED),
-                      onTap: () => _showNotification(
-                        'Pingo',
-                        'Budget insights will appear as you record more expenses.',
-                      ),
+                      onTap: _showAddBudgetDialog,
                     ),
                   ),
                 ],
               ),
+              if (_budgets.isNotEmpty) ...[
+                const SizedBox(height: 20),
+                _BudgetSummary(
+                  budgets: _budgets,
+                  spentInCategory: _spentInCategory,
+                  formatAmount: _formatAmount,
+                  onEdit: _editBudget,
+                ),
+              ],
               const SizedBox(height: 24),
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -464,9 +825,99 @@ class _HomeScreenState extends State<HomeScreen> {
                 );
               }
               final transaction = _transactions[index];
-              return _TransactionTile(transaction: transaction);
+              return _TransactionTile(
+                transaction: transaction,
+                onEdit: () => _editTransaction(transaction),
+              );
             },
           ),
+        ),
+      ],
+    );
+  }
+}
+
+class _Budget {
+  const _Budget({required this.category, required this.amount});
+
+  final String category;
+  final double amount;
+}
+
+class _BudgetResult {
+  const _BudgetResult({required this.category, required this.amount});
+
+  final String category;
+  final double amount;
+}
+
+class _AddBudgetDialog extends StatefulWidget {
+  const _AddBudgetDialog();
+
+  @override
+  State<_AddBudgetDialog> createState() => _AddBudgetDialogState();
+}
+
+class _AddBudgetDialogState extends State<_AddBudgetDialog> {
+  final _amountController = TextEditingController();
+  String _category = 'Food';
+
+  @override
+  void dispose() {
+    _amountController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Set budget'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          DropdownButtonFormField<String>(
+            initialValue: _category,
+            decoration: const InputDecoration(labelText: 'Category'),
+            items: const [
+              DropdownMenuItem(value: 'Food', child: Text('Food')),
+              DropdownMenuItem(value: 'Transport', child: Text('Transport')),
+              DropdownMenuItem(value: 'Education', child: Text('Education')),
+              DropdownMenuItem(value: 'Shopping', child: Text('Shopping')),
+              DropdownMenuItem(value: 'Bills', child: Text('Bills')),
+              DropdownMenuItem(value: 'Other', child: Text('Other')),
+            ],
+            onChanged: (value) => setState(() => _category = value ?? 'Other'),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            key: const Key('budget-amount'),
+            controller: _amountController,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: const InputDecoration(
+              labelText: 'Monthly limit',
+              prefixText: 'NPR ',
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () {
+            final amount = double.tryParse(_amountController.text.trim());
+            if (amount == null || amount <= 0) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('Enter a valid budget amount')),
+              );
+              return;
+            }
+            Navigator.of(context)
+                .pop(_BudgetResult(category: _category, amount: amount));
+          },
+          child: const Text('Save'),
         ),
       ],
     );
@@ -619,6 +1070,110 @@ class _AddMoneyDialogState extends State<_AddMoneyDialog> {
           child: const Text('Add'),
         ),
       ],
+    );
+  }
+}
+
+class _BudgetSummary extends StatelessWidget {
+  const _BudgetSummary({
+    required this.budgets,
+    required this.spentInCategory,
+    required this.formatAmount,
+    required this.onEdit,
+  });
+
+  final List<_Budget> budgets;
+  final double Function(String category) spentInCategory;
+  final String Function(double amount) formatAmount;
+  final ValueChanged<_Budget> onEdit;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: colors.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: colors.outlineVariant),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                'Budget progress',
+                style: Theme.of(context).textTheme.titleMedium
+                    ?.copyWith(fontWeight: FontWeight.w700),
+              ),
+              Text(
+                '${budgets.length} ${budgets.length == 1 ? 'category' : 'categories'}',
+                style: Theme.of(context).textTheme.bodySmall
+                    ?.copyWith(color: colors.onSurfaceVariant),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          ...budgets.map((budget) {
+            final spent = spentInCategory(budget.category);
+            final progress = budget.amount <= 0
+                ? 0.0
+                : (spent / budget.amount).clamp(0.0, 1.0);
+            final overBudget = spent > budget.amount;
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 14),
+              child: Column(
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        budget.category,
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            'NPR ${formatAmount(spent)} / ${formatAmount(budget.amount)}',
+                            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                              color: overBudget
+                                  ? colors.error
+                                  : colors.onSurfaceVariant,
+                              fontWeight: overBudget ? FontWeight.w700 : null,
+                            ),
+                          ),
+                          IconButton(
+                            tooltip: 'Edit budget',
+                            onPressed: () => onEdit(budget),
+                            icon: const Icon(Icons.edit_outlined, size: 18),
+                            visualDensity: VisualDensity.compact,
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(999),
+                    child: LinearProgressIndicator(
+                      value: progress,
+                      minHeight: 7,
+                      backgroundColor: colors.surfaceContainerHighest,
+                      color: overBudget
+                          ? colors.error
+                          : const Color(0xFF7C3AED),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          }),
+        ],
+      ),
     );
   }
 }
@@ -777,10 +1332,26 @@ class _Transaction {
   final String date;
 }
 
+class _EditTransactionResult {
+  const _EditTransactionResult({
+    required this.title,
+    required this.category,
+    required this.amount,
+  });
+
+  final String title;
+  final String category;
+  final double amount;
+}
+
 class _TransactionTile extends StatelessWidget {
-  const _TransactionTile({required this.transaction});
+  const _TransactionTile({
+    required this.transaction,
+    this.onEdit,
+  });
 
   final _Transaction transaction;
+  final VoidCallback? onEdit;
 
   @override
   Widget build(BuildContext context) {
@@ -825,6 +1396,15 @@ class _TransactionTile extends StatelessWidget {
               color: isIncome ? const Color(0xFF16A34A) : colors.onSurface,
             ),
           ),
+          if (onEdit != null) ...[
+            const SizedBox(width: 4),
+            IconButton(
+              tooltip: 'Edit transaction',
+              onPressed: onEdit,
+              icon: const Icon(Icons.edit_outlined, size: 18),
+              visualDensity: VisualDensity.compact,
+            ),
+          ],
         ],
       ),
     );
@@ -832,9 +1412,15 @@ class _TransactionTile extends StatelessWidget {
 }
 
 class _ProfilePage extends StatefulWidget {
-  const _ProfilePage({required this.userName});
+  const _ProfilePage({
+    required this.userName,
+    required this.themeMode,
+    required this.onThemeModeChanged,
+  });
 
   final String userName;
+  final ThemeMode themeMode;
+  final ValueChanged<ThemeMode> onThemeModeChanged;
 
   @override
   State<_ProfilePage> createState() => _ProfilePageState();
@@ -843,6 +1429,10 @@ class _ProfilePage extends StatefulWidget {
 class _ProfilePageState extends State<_ProfilePage> {
   late String _displayName;
   Uint8List? _photoBytes;
+  String _phone = '';
+  String _address = '';
+  String _dateOfBirth = '';
+  String _country = '';
 
   FirebaseAuth? get _auth {
     try {
@@ -857,6 +1447,20 @@ class _ProfilePageState extends State<_ProfilePage> {
     super.initState();
     _displayName = widget.userName;
     _loadPhoto();
+    _loadPersonalInformation();
+  }
+
+  Future<void> _loadPersonalInformation() async {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) return;
+    final preferences = await SharedPreferences.getInstance();
+    if (!mounted) return;
+    setState(() {
+      _phone = preferences.getString('pingo_${uid}_phone') ?? '';
+      _address = preferences.getString('pingo_${uid}_address') ?? '';
+      _dateOfBirth = preferences.getString('pingo_${uid}_dob') ?? '';
+      _country = preferences.getString('pingo_${uid}_country') ?? '';
+    });
   }
 
   Future<void> _loadPhoto() async {
@@ -899,18 +1503,39 @@ class _ProfilePageState extends State<_ProfilePage> {
     return '${parts.first[0]}${parts.last[0]}'.toUpperCase();
   }
 
-  Future<void> _editName() async {
-    final name = await showDialog<String>(
+  Future<void> _editPersonalInformation() async {
+    final result = await showDialog<_PersonalInformationResult>(
       context: context,
-      builder: (_) => _EditNameDialog(initialName: _displayName),
+      builder: (_) => _EditPersonalInformationDialog(
+        name: _displayName,
+        phone: _phone,
+        address: _address,
+        dateOfBirth: _dateOfBirth,
+        country: _country,
+      ),
     );
-    if (name == null || name.trim().isEmpty || !mounted) return;
+    if (result == null || result.name.trim().isEmpty || !mounted) return;
 
     try {
-      await _auth?.currentUser?.updateDisplayName(name.trim());
+      await _auth?.currentUser?.updateDisplayName(result.name.trim());
       await _auth?.currentUser?.reload();
       if (!mounted) return;
-      setState(() => _displayName = name.trim());
+      setState(() {
+        _displayName = result.name.trim();
+        _phone = result.phone.trim();
+        _address = result.address.trim();
+        _dateOfBirth = result.dateOfBirth.trim();
+        _country = result.country.trim();
+      });
+      final uid = FirebaseAuth.instance.currentUser?.uid;
+      if (uid != null) {
+        final preferences = await SharedPreferences.getInstance();
+        await preferences.setString('pingo_${uid}_phone', _phone);
+        await preferences.setString('pingo_${uid}_address', _address);
+        await preferences.setString('pingo_${uid}_dob', _dateOfBirth);
+        await preferences.setString('pingo_${uid}_country', _country);
+      }
+      if (!mounted) return;
       ScaffoldMessenger.of(context)
           .showSnackBar(const SnackBar(content: Text('Profile updated')));
     } catch (_) {
@@ -921,9 +1546,252 @@ class _ProfilePageState extends State<_ProfilePage> {
     }
   }
 
-  void _showComingSoon(String feature) {
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text('$feature settings coming soon')));
+  Future<void> _showNotificationSettings() async {
+    final preferences = await SharedPreferences.getInstance();
+    final uid = FirebaseAuth.instance.currentUser?.uid ?? 'guest';
+    bool expenseAlerts = preferences.getBool('pingo_${uid}_expense_alerts') ?? true;
+    bool budgetAlerts = preferences.getBool('pingo_${uid}_budget_alerts') ?? true;
+    bool productUpdates =
+        preferences.getBool('pingo_${uid}_product_updates') ?? false;
+    if (!mounted) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (context, setSheetState) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Notification settings',
+                  style: Theme.of(context).textTheme.titleLarge
+                      ?.copyWith(fontWeight: FontWeight.w800),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Expense alerts'),
+                  subtitle: const Text('Notify when spending is recorded'),
+                  value: expenseAlerts,
+                  onChanged: (value) =>
+                      setSheetState(() => expenseAlerts = value),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Budget alerts'),
+                  subtitle: const Text('Notify when budget limits are close'),
+                  value: budgetAlerts,
+                  onChanged: (value) =>
+                      setSheetState(() => budgetAlerts = value),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Product updates'),
+                  value: productUpdates,
+                  onChanged: (value) =>
+                      setSheetState(() => productUpdates = value),
+                ),
+                const SizedBox(height: 8),
+                FilledButton(
+                  onPressed: () async {
+                    await preferences.setBool(
+                      'pingo_${uid}_expense_alerts',
+                      expenseAlerts,
+                    );
+                    await preferences.setBool(
+                      'pingo_${uid}_budget_alerts',
+                      budgetAlerts,
+                    );
+                    await preferences.setBool(
+                      'pingo_${uid}_product_updates',
+                      productUpdates,
+                    );
+                    if (sheetContext.mounted) Navigator.pop(sheetContext);
+                  },
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size.fromHeight(48),
+                  ),
+                  child: const Text('Save preferences'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showHelp() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Help & support',
+                style: Theme.of(context).textTheme.titleLarge
+                    ?.copyWith(fontWeight: FontWeight.w800),
+              ),
+              const SizedBox(height: 8),
+              const ExpansionTile(
+                title: Text('How do I add an expense?'),
+                children: [
+                  Padding(
+                    padding: EdgeInsets.fromLTRB(16, 0, 16, 16),
+                    child: Text(
+                      'Open Home, choose Add expense, enter the amount, title, and category.',
+                    ),
+                  ),
+                ],
+              ),
+              const ExpansionTile(
+                title: Text('How do budgets work?'),
+                children: [
+                  Padding(
+                    padding: EdgeInsets.fromLTRB(16, 0, 16, 16),
+                    child: Text(
+                      'Set a budget for a category. Pingo tracks matching expenses against that limit.',
+                    ),
+                  ),
+                ],
+              ),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.email_outlined),
+                title: const Text('Email support'),
+                subtitle: const Text('support@pingo.app'),
+                onTap: () => Navigator.pop(sheetContext),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showSecurity() async {
+    final user = FirebaseAuth.instance.currentUser;
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Security',
+                style: Theme.of(context).textTheme.titleLarge
+                    ?.copyWith(fontWeight: FontWeight.w800),
+              ),
+              const SizedBox(height: 12),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.devices_rounded),
+                title: const Text('Active device'),
+                subtitle: Text(user?.email == null ? 'Current session' : 'Signed in as ${user!.email}'),
+              ),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.password_rounded),
+                title: const Text('Reset password'),
+                subtitle: const Text('Send a secure reset email'),
+                onTap: () async {
+                  if (user?.email != null) {
+                    await FirebaseAuth.instance.sendPasswordResetEmail(
+                      email: user!.email!,
+                    );
+                  }
+                  if (sheetContext.mounted) Navigator.pop(sheetContext);
+                  if (mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('Password reset email sent'),
+                      ),
+                    );
+                  }
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showPaymentMethods() async {
+    final uid = FirebaseAuth.instance.currentUser?.uid ?? 'guest';
+    final preferences = await SharedPreferences.getInstance();
+    final savedName =
+        preferences.getString('pingo_${uid}_payment_name') ?? '';
+    final savedLast4 =
+        preferences.getString('pingo_${uid}_payment_last4') ?? '';
+    if (!mounted) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => _PaymentMethodsSheet(
+        initialName: savedName,
+        initialLast4: savedLast4,
+        onSave: (name, last4) async {
+          await preferences.setString('pingo_${uid}_payment_name', name);
+          await preferences.setString('pingo_${uid}_payment_last4', last4);
+        },
+        onRemove: () async {
+          await preferences.remove('pingo_${uid}_payment_name');
+          await preferences.remove('pingo_${uid}_payment_last4');
+        },
+      ),
+    );
+  }
+
+  Future<void> _showAppearance() async {
+    final mode = await showModalBottomSheet<ThemeMode>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              title: const Text('System'),
+              trailing: widget.themeMode == ThemeMode.system
+                  ? const Icon(Icons.check_circle_rounded)
+                  : null,
+              onTap: () =>
+                  Navigator.of(sheetContext).pop(ThemeMode.system),
+            ),
+            ListTile(
+              title: const Text('Light'),
+              trailing: widget.themeMode == ThemeMode.light
+                  ? const Icon(Icons.check_circle_rounded)
+                  : null,
+              onTap: () =>
+                  Navigator.of(sheetContext).pop(ThemeMode.light),
+            ),
+            ListTile(
+              title: const Text('Dark'),
+              trailing: widget.themeMode == ThemeMode.dark
+                  ? const Icon(Icons.check_circle_rounded)
+                  : null,
+              onTap: () =>
+                  Navigator.of(sheetContext).pop(ThemeMode.dark),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (mode != null) widget.onThemeModeChanged(mode);
   }
 
   @override
@@ -1028,17 +1896,17 @@ class _ProfilePageState extends State<_ProfilePage> {
                     _ProfileMenuTile(
                       icon: Icons.person_outline_rounded,
                       title: 'Personal information',
-                      onTap: _editName,
+                      onTap: _editPersonalInformation,
                     ),
                     _ProfileMenuTile(
                       icon: Icons.lock_outline_rounded,
                       title: 'Security',
-                      onTap: () => _showComingSoon('Security'),
+                      onTap: _showSecurity,
                     ),
                     _ProfileMenuTile(
-                      icon: Icons.account_balance_rounded,
-                      title: 'Payment methods',
-                      onTap: () => _showComingSoon('Payment methods'),
+                      icon: Icons.privacy_tip_outlined,
+                      title: 'Data & privacy',
+                      onTap: _showDataPrivacy,
                     ),
                   ],
                 ),
@@ -1055,17 +1923,17 @@ class _ProfilePageState extends State<_ProfilePage> {
                     _ProfileMenuTile(
                       icon: Icons.notifications_none_rounded,
                       title: 'Notifications',
-                      onTap: () => _showComingSoon('Notifications'),
+                      onTap: _showNotificationSettings,
                     ),
                     _ProfileMenuTile(
                       icon: Icons.palette_outlined,
                       title: 'Appearance',
-                      onTap: () => _showComingSoon('Appearance'),
+                      onTap: _showAppearance,
                     ),
                     _ProfileMenuTile(
                       icon: Icons.help_outline_rounded,
                       title: 'Help & support',
-                      onTap: () => _showComingSoon('Help & support'),
+                      onTap: _showHelp,
                     ),
                   ],
                 ),
@@ -1096,40 +1964,122 @@ class _ProfilePageState extends State<_ProfilePage> {
   }
 }
 
-class _EditNameDialog extends StatefulWidget {
-  const _EditNameDialog({required this.initialName});
+class _PersonalInformationResult {
+  const _PersonalInformationResult({
+    required this.name,
+    required this.phone,
+    required this.address,
+    required this.dateOfBirth,
+    required this.country,
+  });
 
-  final String initialName;
-
-  @override
-  State<_EditNameDialog> createState() => _EditNameDialogState();
+  final String name;
+  final String phone;
+  final String address;
+  final String dateOfBirth;
+  final String country;
 }
 
-class _EditNameDialogState extends State<_EditNameDialog> {
-  late final TextEditingController _controller;
+class _EditPersonalInformationDialog extends StatefulWidget {
+  const _EditPersonalInformationDialog({
+    required this.name,
+    required this.phone,
+    required this.address,
+    required this.dateOfBirth,
+    required this.country,
+  });
+
+  final String name;
+  final String phone;
+  final String address;
+  final String dateOfBirth;
+  final String country;
+
+  @override
+  State<_EditPersonalInformationDialog> createState() =>
+      _EditPersonalInformationDialogState();
+}
+
+class _EditPersonalInformationDialogState
+    extends State<_EditPersonalInformationDialog> {
+  final _formKey = GlobalKey<FormState>();
+  late final TextEditingController _name;
+  late final TextEditingController _phone;
+  late final TextEditingController _address;
+  late final TextEditingController _dateOfBirth;
+  late final TextEditingController _country;
 
   @override
   void initState() {
     super.initState();
-    _controller = TextEditingController(text: widget.initialName);
+    _name = TextEditingController(text: widget.name);
+    _phone = TextEditingController(text: widget.phone);
+    _address = TextEditingController(text: widget.address);
+    _dateOfBirth = TextEditingController(text: widget.dateOfBirth);
+    _country = TextEditingController(text: widget.country);
   }
 
   @override
   void dispose() {
-    _controller.dispose();
+    _name.dispose();
+    _phone.dispose();
+    _address.dispose();
+    _dateOfBirth.dispose();
+    _country.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Edit name'),
-      content: TextField(
-        key: const Key('edit-profile-name-field'),
-        controller: _controller,
-        textCapitalization: TextCapitalization.words,
-        autofocus: true,
-        decoration: const InputDecoration(labelText: 'Display name'),
+      title: const Text('Personal information'),
+      content: SizedBox(
+        width: 420,
+        child: SingleChildScrollView(
+          child: Form(
+            key: _formKey,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextFormField(
+                  key: const Key('edit-profile-name-field'),
+                  controller: _name,
+                  textCapitalization: TextCapitalization.words,
+                  decoration: const InputDecoration(labelText: 'Full name'),
+                  validator: (value) =>
+                      value!.trim().isEmpty ? 'Enter your name' : null,
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _phone,
+                  keyboardType: TextInputType.phone,
+                  decoration: const InputDecoration(labelText: 'Phone number'),
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _address,
+                  textCapitalization: TextCapitalization.sentences,
+                  decoration: const InputDecoration(labelText: 'Address'),
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _dateOfBirth,
+                  keyboardType: TextInputType.datetime,
+                  decoration: const InputDecoration(
+                    labelText: 'Date of birth',
+                    hintText: 'DD/MM/YYYY',
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _country,
+                  textCapitalization: TextCapitalization.words,
+                  decoration: const InputDecoration(labelText: 'Country'),
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
       actions: [
         TextButton(
@@ -1137,7 +2087,18 @@ class _EditNameDialogState extends State<_EditNameDialog> {
           child: const Text('Cancel'),
         ),
         FilledButton(
-          onPressed: () => Navigator.of(context).pop(_controller.text.trim()),
+          onPressed: () {
+            if (!_formKey.currentState!.validate()) return;
+            Navigator.of(context).pop(
+              _PersonalInformationResult(
+                name: _name.text,
+                phone: _phone.text,
+                address: _address.text,
+                dateOfBirth: _dateOfBirth.text,
+                country: _country.text,
+              ),
+            );
+          },
           child: const Text('Save'),
         ),
       ],
@@ -1203,24 +2164,384 @@ class _ProfileMenuTile extends StatelessWidget {
   }
 }
 
-class _PlaceholderPage extends StatelessWidget {
-  const _PlaceholderPage({required this.title, required this.icon});
+class _PaymentMethodsSheet extends StatefulWidget {
+  const _PaymentMethodsSheet({
+    required this.initialName,
+    required this.initialLast4,
+    required this.onSave,
+    required this.onRemove,
+  });
 
-  final String title;
-  final IconData icon;
+  final String initialName;
+  final String initialLast4;
+  final Future<void> Function(String name, String last4) onSave;
+  final Future<void> Function() onRemove;
+
+  @override
+  State<_PaymentMethodsSheet> createState() => _PaymentMethodsSheetState();
+}
+
+class _PaymentMethodsSheetState extends State<_PaymentMethodsSheet> {
+  late final TextEditingController _name;
+  late final TextEditingController _last4;
+  final _formKey = GlobalKey<FormState>();
+
+  @override
+  void initState() {
+    super.initState();
+    _name = TextEditingController(text: widget.initialName);
+    _last4 = TextEditingController(text: widget.initialLast4);
+  }
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _last4.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(
+          20,
+          8,
+          20,
+          24 + MediaQuery.viewInsetsOf(context).bottom,
+        ),
+        child: Form(
+          key: _formKey,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Payment method',
+                style: Theme.of(context).textTheme.titleLarge
+                    ?.copyWith(fontWeight: FontWeight.w800),
+              ),
+              const SizedBox(height: 16),
+              TextFormField(
+                controller: _name,
+                textCapitalization: TextCapitalization.words,
+                decoration: const InputDecoration(
+                  labelText: 'Card name',
+                  hintText: 'Personal card',
+                ),
+                validator: (value) =>
+                    value!.trim().isEmpty ? 'Enter a card name' : null,
+              ),
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: _last4,
+                keyboardType: TextInputType.number,
+                maxLength: 4,
+                decoration: const InputDecoration(
+                  labelText: 'Last 4 digits',
+                  counterText: '',
+                ),
+                validator: (value) => value!.length != 4
+                    ? 'Enter exactly 4 digits'
+                    : null,
+              ),
+              const SizedBox(height: 16),
+              FilledButton(
+                onPressed: () async {
+                  if (!_formKey.currentState!.validate()) return;
+                  await widget.onSave(_name.text.trim(), _last4.text.trim());
+                  if (!context.mounted) return;
+                  Navigator.of(context).pop();
+                },
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size.fromHeight(48),
+                ),
+                child: const Text('Save card'),
+              ),
+              if (widget.initialLast4.isNotEmpty)
+                TextButton(
+                  onPressed: () async {
+                    await widget.onRemove();
+                    if (!context.mounted) return;
+                    Navigator.of(context).pop();
+                  },
+                  child: const Text('Remove card'),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _InsightsPage extends StatelessWidget {
+  const _InsightsPage({
+    required this.transactions,
+    required this.budgets,
+    required this.balance,
+    required this.formatAmount,
+  });
+
+  final List<_Transaction> transactions;
+  final List<_Budget> budgets;
+  final double balance;
+  final String Function(double amount) formatAmount;
+
+  double get _income => transactions
+      .where((item) => item.amount.startsWith('+'))
+      .fold(0, (sum, item) {
+        final amount =
+            double.tryParse(item.amount.replaceAll(RegExp(r'[^\d.]'), '')) ??
+                0;
+        return sum + amount;
+      });
+
+  double get _expenses => transactions
+      .where((item) => item.amount.startsWith('-'))
+      .fold(0, (sum, item) {
+        final amount =
+            double.tryParse(item.amount.replaceAll(RegExp(r'[^\d.]'), '')) ??
+                0;
+        return sum + amount;
+      });
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    return Center(
+    final text = Theme.of(context).textTheme;
+    final savingsRate =
+        _income <= 0 ? 0 : ((_income - _expenses) / _income * 100);
+
+    return CustomScrollView(
+      slivers: [
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(20, 18, 20, 24),
+          sliver: SliverList(
+            delegate: SliverChildListDelegate([
+              Text(
+                'Insights',
+                style: text.headlineSmall
+                    ?.copyWith(fontWeight: FontWeight.w800),
+              ),
+              const SizedBox(height: 18),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(20),
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: [colors.primary, colors.tertiary],
+                  ),
+                  borderRadius: BorderRadius.circular(24),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Available balance',
+                      style: text.bodyMedium
+                          ?.copyWith(color: colors.onPrimary),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'NPR ${formatAmount(balance)}',
+                      style: text.headlineMedium?.copyWith(
+                        color: colors.onPrimary,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  Expanded(
+                    child: _InsightMetric(
+                      title: 'Income',
+                      value: 'NPR ${formatAmount(_income)}',
+                      color: const Color(0xFF16A34A),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: _InsightMetric(
+                      title: 'Expenses',
+                      value: 'NPR ${formatAmount(_expenses)}',
+                      color: const Color(0xFFDC2626),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              _InsightMetric(
+                title: 'Savings rate',
+                value: '${savingsRate.clamp(-999, 999).toStringAsFixed(1)}%',
+                color: colors.primary,
+              ),
+              const SizedBox(height: 20),
+              Text(
+                'Budget overview',
+                style: text.titleMedium
+                    ?.copyWith(fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 8),
+              if (budgets.isEmpty)
+                const Card(
+                  child: Padding(
+                    padding: EdgeInsets.all(20),
+                    child: Text('No budgets have been set.'),
+                  ),
+                )
+              else
+                ...budgets.map(
+                  (budget) => Card(
+                    margin: const EdgeInsets.only(bottom: 8),
+                    child: ListTile(
+                      leading: const Icon(Icons.pie_chart_outline_rounded),
+                      title: Text(budget.category),
+                      subtitle:
+                          Text('NPR ${formatAmount(budget.amount)} limit'),
+                    ),
+                  ),
+                ),
+            ]),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _InsightMetric extends StatelessWidget {
+  const _InsightMetric({
+    required this.title,
+    required this.value,
+    required this.color,
+  });
+
+  final String title;
+  final String value;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: Theme.of(context).colorScheme.outlineVariant,
+        ),
+      ),
       child: Column(
-        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(icon, size: 48, color: colors.primary),
-          const SizedBox(height: 12),
-          Text(title, style: Theme.of(context).textTheme.headlineSmall),
+          Text(title, style: Theme.of(context).textTheme.bodySmall),
+          const SizedBox(height: 6),
+          Text(
+            value,
+            style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                  color: color,
+                  fontWeight: FontWeight.w800,
+                ),
+          ),
         ],
       ),
+    );
+  }
+}
+
+class _ActivityPage extends StatefulWidget {
+  const _ActivityPage({
+    required this.transactions,
+    required this.onEdit,
+  });
+
+  final List<_Transaction> transactions;
+  final ValueChanged<_Transaction> onEdit;
+
+  @override
+  State<_ActivityPage> createState() => _ActivityPageState();
+}
+
+class _ActivityPageState extends State<_ActivityPage> {
+  String _query = '';
+  String _filter = 'All';
+
+  @override
+  Widget build(BuildContext context) {
+    final filtered = widget.transactions.where((transaction) {
+      final matchesQuery =
+          '${transaction.title} ${transaction.subtitle}'
+              .toLowerCase()
+              .contains(_query.toLowerCase());
+      final matchesType = _filter == 'All'
+          || (_filter == 'Income' && transaction.amount.startsWith('+'))
+          || (_filter == 'Expense' && transaction.amount.startsWith('-'));
+      return matchesQuery && matchesType;
+    }).toList();
+
+    return CustomScrollView(
+      slivers: [
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(20, 18, 20, 8),
+          sliver: SliverList(
+            delegate: SliverChildListDelegate([
+              Text(
+                'Activity',
+                style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 14),
+              TextField(
+                key: const Key('activity-search'),
+                onChanged: (value) => setState(() => _query = value),
+                decoration: const InputDecoration(
+                  hintText: 'Search transactions',
+                  prefixIcon: Icon(Icons.search_rounded),
+                ),
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final filter in const ['All', 'Income', 'Expense'])
+                    ChoiceChip(
+                      label: Text(filter),
+                      selected: _filter == filter,
+                      onSelected: (_) => setState(() => _filter = filter),
+                    ),
+                ],
+              ),
+            ]),
+          ),
+        ),
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
+          sliver: SliverList.separated(
+            itemCount: filtered.isEmpty ? 1 : filtered.length,
+            separatorBuilder: (_, _) => const SizedBox(height: 8),
+            itemBuilder: (_, index) => filtered.isEmpty
+                ? const Card(
+                    child: Padding(
+                      padding: EdgeInsets.all(24),
+                      child: Text(
+                        'No matching activity',
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                  )
+                : _TransactionTile(
+                    transaction: filtered[index],
+                    onEdit: () => widget.onEdit(filtered[index]),
+                  ),
+          ),
+        ),
+      ],
     );
   }
 }

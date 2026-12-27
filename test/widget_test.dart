@@ -44,4 +44,22 @@ void main() {
     expect(find.text('NPR 25.50'), findsOneWidget);
     expect(find.text('Income added'), findsOneWidget);
   });
+
+  testWidgets('user can set a category budget', (tester) async {
+    await tester.pumpWidget(const PingoApp());
+
+    await tester.enterText(find.byKey(const Key('email')), 'alex@example.com');
+    await tester.enterText(find.byKey(const Key('password')), 'password');
+    await tester.tap(find.text('Log in'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Budget'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('budget-amount')), '500');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Budget progress'), findsOneWidget);
+    expect(find.textContaining('NPR 0.00 / 500.00'), findsOneWidget);
+  });
 }

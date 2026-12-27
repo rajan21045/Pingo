@@ -88,7 +88,27 @@ class _AuthScreenState extends State<AuthScreen> {
       case 'network-request-failed':
         return 'Check your internet connection.';
       default:
-        return error.message ?? 'Authentication failed. Try again.';
+        return 'Authentication failed. Try again.';
+    }
+  }
+
+  Future<void> _resetPassword() async {
+    final email = _email.text.trim();
+    if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(email)) {
+      setState(() => _errorMessage = 'Enter a valid email first.');
+      return;
+    }
+    try {
+      await FirebaseAuth.instance.sendPasswordResetEmail(email: email);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('If an account exists, a reset link has been sent.'),
+        ),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _errorMessage = 'Could not send the reset link.');
     }
   }
 
@@ -191,6 +211,14 @@ class _AuthScreenState extends State<AuthScreen> {
                             : null,
                       ),
                     ],
+                    if (_isLogin)
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: TextButton(
+                          onPressed: _resetPassword,
+                          child: const Text('Forgot password?'),
+                        ),
+                      ),
                     const SizedBox(height: 24),
                     if (_errorMessage != null) ...[
                       Text(
