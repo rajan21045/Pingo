@@ -6,11 +6,49 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'auth_screen.dart';
 import 'firebase_options.dart';
 import 'home_screen.dart';
+import 'i18n.dart';
 
-Future<void> main() async {
+void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
-  runApp(const PingoApp());
+  runApp(const Boot());
+}
+
+/// Shows the splash screen while Firebase starts.
+class Boot extends StatefulWidget {
+  const Boot({super.key});
+  @override
+  State<Boot> createState() => _BootState();
+}
+
+class _BootState extends State<Boot> {
+  late final Future<void> _ready = _start();
+
+  Future<void> _start() async {
+    await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+    final prefs = await SharedPreferences.getInstance();
+    appLang.value = prefs.getString('pingo_lang') ?? 'en';
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<void>(
+    future: _ready,
+    builder: (_, snap) {
+      if (snap.connectionState == ConnectionState.done && !snap.hasError) {
+        return const PingoApp();
+      }
+      return MaterialApp(
+        debugShowCheckedModeBanner: false,
+        home: Scaffold(
+          backgroundColor: const Color(0xFF0F766E),
+          body: Center(
+            child: snap.hasError
+                ? const Text('Could not start Pingo. Reopen the app.')
+                : Image.asset('assets/logo.png', width: 140),
+          ),
+        ),
+      );
+    },
+  );
 }
 
 class PingoApp extends StatefulWidget {
@@ -83,6 +121,7 @@ class _PingoAppState extends State<PingoApp> {
       theme: theme(Brightness.light),
       darkTheme: theme(Brightness.dark),
       themeMode: _themeMode,
+      builder: (_, child) => LangScope(child: child!),
       home: StreamBuilder<User?>(
         stream: FirebaseAuth.instance.userChanges(),
         builder: (context, snapshot) {

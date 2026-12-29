@@ -129,11 +129,7 @@ class _AuthScreenState extends State<AuthScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Icon(
-                      Icons.account_balance_wallet_rounded,
-                      size: 56,
-                      color: colors.primary,
-                    ),
+                    Image.asset('assets/logo.png', height: 88),
                     const SizedBox(height: 16),
                     Text(
                       _isLogin ? 'Log in to Pingo' : 'Create your account',

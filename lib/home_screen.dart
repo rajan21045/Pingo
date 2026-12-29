@@ -4,6 +4,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
+import 'extras.dart';
+import 'i18n.dart';
+import 'onboarding.dart';
+import 'weekly.dart';
+
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -39,7 +44,24 @@ class _HomeScreenState extends State<HomeScreen> {
     super.initState();
     _loadSavedData();
     _initializeNotifications();
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      final prefs = await SharedPreferences.getInstance();
+      if (!mounted) return;
+      setState(() => _readAt = prefs.getInt('${_storageKey}_read_at') ?? 0);
+      if (prefs.getBool('${_storageKey}_onboarded') != true) {
+        await _openGuide();
+        await prefs.setBool('${_storageKey}_onboarded', true);
+        await prefs.setString('pingo_lang', appLang.value);
+      }
+    });
   }
+
+  Future<void> _openGuide() => Navigator.of(context).push<void>(
+      MaterialPageRoute(builder: (_) => const OnboardingScreen()));
+
+  int _readAt = 0;
+  bool get _hasUnread =>
+      _transactions.take(5).any((t) => (t.createdAt ?? 0) > _readAt);
 
   String get _storageKey {
     final uid = FirebaseAuth.instance.currentUser?.uid ?? 'guest';
@@ -66,6 +88,7 @@ class _HomeScreenState extends State<HomeScreen> {
               icon: _iconFromName(json['icon'] as String),
               color: Color(json['color'] as int),
               date: json['date'] as String,
+              createdAt: json['createdAt'] as int?,
             );
           } catch (_) {
             return null;
@@ -123,6 +146,7 @@ class _HomeScreenState extends State<HomeScreen> {
               'icon': _iconName(transaction.icon),
               'color': transaction.color.toARGB32(),
               'date': transaction.date,
+              'createdAt': transaction.createdAt,
             }),
           )
           .toList(),
@@ -211,8 +235,7 @@ class _HomeScreenState extends State<HomeScreen> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                'Notifications',
+              T('Notifications',
                 style: Theme.of(context).textTheme.titleLarge
                     ?.copyWith(fontWeight: FontWeight.w800),
               ),
@@ -235,11 +258,22 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                       child: Icon(transaction.icon, color: transaction.color),
                     ),
-                    title: Text(transaction.title),
+                    title: T(transaction.title),
                     subtitle: Text(
                       '${transaction.subtitle} · ${transaction.amount}',
                     ),
                   ),
+                ),
+              if (_hasUnread)
+                FilledButton(
+                  onPressed: () async {
+                    final now = DateTime.now().millisecondsSinceEpoch;
+                    setState(() => _readAt = now);
+                    Navigator.pop(sheetContext);
+                    final prefs = await SharedPreferences.getInstance();
+                    await prefs.setInt('${_storageKey}_read_at', now);
+                  },
+                  child: const T('Mark all as read'),
                 ),
             ],
           ),
@@ -275,6 +309,7 @@ class _HomeScreenState extends State<HomeScreen> {
           icon: Icons.arrow_downward_rounded,
           color: const Color(0xFF16A34A),
           date: 'Today',
+          createdAt: DateTime.now().millisecondsSinceEpoch,
         ),
       );
     });
@@ -311,6 +346,7 @@ class _HomeScreenState extends State<HomeScreen> {
           icon: Icons.arrow_upward_rounded,
           color: const Color(0xFFDC2626),
           date: 'Today',
+          createdAt: DateTime.now().millisecondsSinceEpoch,
         ),
       );
     });
@@ -361,7 +397,7 @@ class _HomeScreenState extends State<HomeScreen> {
         TextEditingController(text: budget.amount.toStringAsFixed(2));
     final amountText = await showDialog<String>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
+      builder: (dialogContext) => Disposer(controllers: [controller], child: AlertDialog(
         title: Text('Edit ${budget.category} budget'),
         content: TextField(
           key: const Key('edit-budget-amount'),
@@ -376,17 +412,16 @@ class _HomeScreenState extends State<HomeScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('Cancel'),
+            child: const T('Cancel'),
           ),
           FilledButton(
             onPressed: () =>
                 Navigator.pop(dialogContext, controller.text.trim()),
-            child: const Text('Save'),
+            child: const T('Save'),
           ),
         ],
-      ),
+      )),
     );
-    controller.dispose();
     final amount = double.tryParse(amountText ?? '');
     if (amount == null || amount <= 0 || !mounted) return;
     final previousBudgets = List<_Budget>.of(_budgets);
@@ -420,7 +455,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
     final result = await showDialog<_EditTransactionResult>(
       context: context,
-      builder: (dialogContext) => StatefulBuilder(
+      builder: (dialogContext) => Disposer(controllers: [amountController, titleController], child: StatefulBuilder(
         builder: (context, setDialogState) => AlertDialog(
           title: Text(isIncome ? 'Edit income' : 'Edit expense'),
           content: SingleChildScrollView(
@@ -431,7 +466,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   TextField(
                     key: const Key('edit-expense-title'),
                     controller: titleController,
-                    decoration: const InputDecoration(labelText: 'Expense name'),
+                    decoration: const InputDecoration(label: T('Expense name')),
                   ),
                 const SizedBox(height: 12),
                 TextField(
@@ -440,7 +475,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   keyboardType:
                       const TextInputType.numberWithOptions(decimal: true),
                   decoration: const InputDecoration(
-                    labelText: 'Amount',
+                    label: T('Amount'),
                     prefixText: 'NPR ',
                   ),
                 ),
@@ -448,23 +483,23 @@ class _HomeScreenState extends State<HomeScreen> {
                   const SizedBox(height: 12),
                   DropdownButtonFormField<String>(
                     initialValue: category,
-                    decoration: const InputDecoration(labelText: 'Category'),
+                    decoration: const InputDecoration(label: T('Category')),
                     items: const [
-                      DropdownMenuItem(value: 'Food', child: Text('Food')),
+                      DropdownMenuItem(value: 'Food', child: T('Food')),
                       DropdownMenuItem(
                         value: 'Transport',
-                        child: Text('Transport'),
+                        child: T('Transport'),
                       ),
                       DropdownMenuItem(
                         value: 'Education',
-                        child: Text('Education'),
+                        child: T('Education'),
                       ),
                       DropdownMenuItem(
                         value: 'Shopping',
-                        child: Text('Shopping'),
+                        child: T('Shopping'),
                       ),
-                      DropdownMenuItem(value: 'Bills', child: Text('Bills')),
-                      DropdownMenuItem(value: 'Other', child: Text('Other')),
+                      DropdownMenuItem(value: 'Bills', child: T('Bills')),
+                      DropdownMenuItem(value: 'Other', child: T('Other')),
                     ],
                     onChanged: (value) =>
                         setDialogState(() => category = value ?? 'Other'),
@@ -475,8 +510,13 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
           actions: [
             TextButton(
+              onPressed: () => Navigator.pop(dialogContext,
+                  const _EditTransactionResult(title: '', category: '', amount: -1)),
+              child: const T('Delete'),
+            ),
+            TextButton(
               onPressed: () => Navigator.pop(dialogContext),
-              child: const Text('Cancel'),
+              child: const T('Cancel'),
             ),
             FilledButton(
               onPressed: () {
@@ -492,18 +532,31 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 );
               },
-              child: const Text('Save'),
+              child: const T('Save'),
             ),
           ],
         ),
-      ),
+      )),
     );
-    amountController.dispose();
-    titleController.dispose();
     if (result == null || !mounted) return;
 
     final previousBalance = _balance;
     final previousTransactions = List<_Transaction>.of(_transactions);
+    if (result.amount < 0) {
+      setState(() {
+        _balance += isIncome ? -amount : amount;
+        _transactions.remove(transaction);
+      });
+      await _saveData();
+      if (!mounted) return;
+      _showUndo(
+        previousBalance: previousBalance,
+        previousTransactions: previousTransactions,
+        previousBudgets: List<_Budget>.of(_budgets),
+        message: 'Transaction deleted',
+      );
+      return;
+    }
     setState(() {
       if (isIncome) {
         _balance -= amount;
@@ -522,6 +575,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 icon: Icons.arrow_downward_rounded,
                 color: const Color(0xFF16A34A),
                 date: transaction.date,
+                createdAt: transaction.createdAt,
               )
             : _Transaction(
                 title: result.title.isEmpty ? 'Expense' : result.title,
@@ -530,6 +584,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 icon: Icons.arrow_upward_rounded,
                 color: const Color(0xFFDC2626),
                 date: transaction.date,
+                createdAt: transaction.createdAt,
               );
       }
     });
@@ -588,6 +643,7 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    LangScope.watch(context);
 
     return Scaffold(
       backgroundColor: colors.surface,
@@ -618,25 +674,25 @@ class _HomeScreenState extends State<HomeScreen> {
         selectedIndex: _selectedIndex,
         onDestinationSelected: (index) =>
             setState(() => _selectedIndex = index),
-        destinations: const [
+        destinations: [
           NavigationDestination(
             icon: Icon(Icons.home_outlined),
             selectedIcon: Icon(Icons.home_rounded),
-            label: 'Home',
+            label: tr('Home'),
           ),
           NavigationDestination(
             icon: Icon(Icons.swap_horiz_rounded),
-            label: 'Activity',
+            label: tr('Activity'),
           ),
           NavigationDestination(
             icon: Icon(Icons.insights_outlined),
             selectedIcon: Icon(Icons.insights_rounded),
-            label: 'Insights',
+            label: tr('Insights'),
           ),
           NavigationDestination(
             icon: Icon(Icons.person_outline_rounded),
             selectedIcon: Icon(Icons.person_rounded),
-            label: 'Profile',
+            label: tr('Profile'),
           ),
         ],
       ),
@@ -703,8 +759,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          _greeting,
+                        T(_greeting,
                           style: text.bodySmall?.copyWith(
                             color: colors.onSurfaceVariant,
                           ),
@@ -721,7 +776,8 @@ class _HomeScreenState extends State<HomeScreen> {
                   IconButton(
                     onPressed: _showNotificationsSheet,
                     tooltip: 'Notifications',
-                    icon: const Badge(
+                    icon: Badge(
+                      isLabelVisible: _hasUnread,
                       smallSize: 8,
                       child: Icon(Icons.notifications_none_rounded),
                     ),
@@ -741,8 +797,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     setState(() => _balanceVisible = !_balanceVisible),
               ),
               const SizedBox(height: 20),
-              Text(
-                'Quick actions',
+              T('Quick actions',
                 style: text.titleMedium?.copyWith(fontWeight: FontWeight.w700),
               ),
               const SizedBox(height: 12),
@@ -776,6 +831,17 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 ],
               ),
+              if (_budgets.isEmpty ||
+                  !_transactions.any((t) => t.amount.startsWith('+')) ||
+                  !_transactions.any((t) => t.amount.startsWith('-')))
+                GettingStarted(
+                  done: [
+                    _transactions.any((t) => t.amount.startsWith('+')),
+                    _transactions.any((t) => t.amount.startsWith('-')),
+                    _budgets.isNotEmpty,
+                  ],
+                  actions: [_showAddMoneyDialog, _showAddExpenseDialog, _showAddBudgetDialog],
+                ),
               if (_budgets.isNotEmpty) ...[
                 const SizedBox(height: 20),
                 _BudgetSummary(
@@ -789,15 +855,14 @@ class _HomeScreenState extends State<HomeScreen> {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text(
-                    'Recent activity',
+                  T('Recent activity',
                     style: text.titleMedium?.copyWith(
                       fontWeight: FontWeight.w700,
                     ),
                   ),
                   TextButton(
                     onPressed: () => setState(() => _selectedIndex = 1),
-                    child: const Text('See all'),
+                    child: const T('See all'),
                   ),
                 ],
               ),
@@ -815,8 +880,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 return Container(
                   width: double.infinity,
                   padding: const EdgeInsets.symmetric(vertical: 24),
-                  child: Text(
-                    'No recent activity',
+                  child: T('No recent activity',
                     textAlign: TextAlign.center,
                     style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                       color: Theme.of(context).colorScheme.onSurfaceVariant,
@@ -871,20 +935,20 @@ class _AddBudgetDialogState extends State<_AddBudgetDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Set budget'),
+      title: const T('Set budget'),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           DropdownButtonFormField<String>(
             initialValue: _category,
-            decoration: const InputDecoration(labelText: 'Category'),
+            decoration: const InputDecoration(label: T('Category')),
             items: const [
-              DropdownMenuItem(value: 'Food', child: Text('Food')),
-              DropdownMenuItem(value: 'Transport', child: Text('Transport')),
-              DropdownMenuItem(value: 'Education', child: Text('Education')),
-              DropdownMenuItem(value: 'Shopping', child: Text('Shopping')),
-              DropdownMenuItem(value: 'Bills', child: Text('Bills')),
-              DropdownMenuItem(value: 'Other', child: Text('Other')),
+              DropdownMenuItem(value: 'Food', child: T('Food')),
+              DropdownMenuItem(value: 'Transport', child: T('Transport')),
+              DropdownMenuItem(value: 'Education', child: T('Education')),
+              DropdownMenuItem(value: 'Shopping', child: T('Shopping')),
+              DropdownMenuItem(value: 'Bills', child: T('Bills')),
+              DropdownMenuItem(value: 'Other', child: T('Other')),
             ],
             onChanged: (value) => setState(() => _category = value ?? 'Other'),
           ),
@@ -903,7 +967,7 @@ class _AddBudgetDialogState extends State<_AddBudgetDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: const T('Cancel'),
         ),
         FilledButton(
           onPressed: () {
@@ -917,7 +981,7 @@ class _AddBudgetDialogState extends State<_AddBudgetDialog> {
             Navigator.of(context)
                 .pop(_BudgetResult(category: _category, amount: amount));
           },
-          child: const Text('Save'),
+          child: const T('Save'),
         ),
       ],
     );
@@ -958,7 +1022,7 @@ class _AddExpenseDialogState extends State<_AddExpenseDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Add expense'),
+      title: const T('Add expense'),
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -968,21 +1032,21 @@ class _AddExpenseDialogState extends State<_AddExpenseDialog> {
               controller: _titleController,
               textCapitalization: TextCapitalization.sentences,
               decoration: const InputDecoration(
-                labelText: 'Expense name',
+                label: T('Expense name'),
                 hintText: 'Lunch, bus fare...',
               ),
             ),
             const SizedBox(height: 12),
             DropdownButtonFormField<String>(
               initialValue: _category,
-              decoration: const InputDecoration(labelText: 'Category'),
+              decoration: const InputDecoration(label: T('Category')),
               items: const [
-                DropdownMenuItem(value: 'Food', child: Text('Food')),
-                DropdownMenuItem(value: 'Transport', child: Text('Transport')),
-                DropdownMenuItem(value: 'Education', child: Text('Education')),
-                DropdownMenuItem(value: 'Shopping', child: Text('Shopping')),
-                DropdownMenuItem(value: 'Bills', child: Text('Bills')),
-                DropdownMenuItem(value: 'Other', child: Text('Other')),
+                DropdownMenuItem(value: 'Food', child: T('Food')),
+                DropdownMenuItem(value: 'Transport', child: T('Transport')),
+                DropdownMenuItem(value: 'Education', child: T('Education')),
+                DropdownMenuItem(value: 'Shopping', child: T('Shopping')),
+                DropdownMenuItem(value: 'Bills', child: T('Bills')),
+                DropdownMenuItem(value: 'Other', child: T('Other')),
               ],
               onChanged: (value) =>
                   setState(() => _category = value ?? 'Other'),
@@ -995,7 +1059,7 @@ class _AddExpenseDialogState extends State<_AddExpenseDialog> {
                 decimal: true,
               ),
               decoration: const InputDecoration(
-                labelText: 'Amount',
+                label: T('Amount'),
                 prefixText: 'NPR ',
               ),
             ),
@@ -1005,7 +1069,7 @@ class _AddExpenseDialogState extends State<_AddExpenseDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: const T('Cancel'),
         ),
         FilledButton(
           onPressed: () {
@@ -1023,7 +1087,7 @@ class _AddExpenseDialogState extends State<_AddExpenseDialog> {
               _ExpenseResult(title: title, category: _category, amount: amount),
             );
           },
-          child: const Text('Add'),
+          child: const T('Add'),
         ),
       ],
     );
@@ -1049,25 +1113,25 @@ class _AddMoneyDialogState extends State<_AddMoneyDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Add income'),
+      title: const T('Add income'),
       content: TextField(
         key: const Key('add-money-amount'),
         controller: _controller,
         keyboardType: const TextInputType.numberWithOptions(decimal: true),
         autofocus: true,
         decoration: const InputDecoration(
-          labelText: 'Amount',
+          label: T('Amount'),
           prefixText: 'NPR ',
         ),
       ),
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: const T('Cancel'),
         ),
         FilledButton(
           onPressed: () => Navigator.of(context).pop(_controller.text.trim()),
-          child: const Text('Add'),
+          child: const T('Add'),
         ),
       ],
     );
@@ -1222,8 +1286,7 @@ class _BalanceCard extends StatelessWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Text(
-                'Available balance',
+              const T('Available balance',
                 style: TextStyle(color: Colors.white70),
               ),
               IconButton(
@@ -1298,8 +1361,7 @@ class _ActionButton extends StatelessWidget {
                 child: Icon(icon, color: color, size: 20),
               ),
               const SizedBox(height: 7),
-              Text(
-                label,
+              T(label,
                 textAlign: TextAlign.center,
                 style: const TextStyle(
                   fontSize: 12,
@@ -1315,13 +1377,14 @@ class _ActionButton extends StatelessWidget {
 }
 
 class _Transaction {
-  const _Transaction({
+  _Transaction({
     required this.title,
     required this.subtitle,
     required this.amount,
     required this.icon,
     required this.color,
     required this.date,
+    this.createdAt,
   });
 
   final String title;
@@ -1330,6 +1393,7 @@ class _Transaction {
   final IconData icon;
   final Color color;
   final String date;
+  final int? createdAt;
 }
 
 class _EditTransactionResult {
@@ -1376,8 +1440,7 @@ class _TransactionTile extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  transaction.title,
+                T(transaction.title,
                   style: const TextStyle(fontWeight: FontWeight.w700),
                 ),
                 const SizedBox(height: 2),
@@ -1511,7 +1574,7 @@ class _ProfilePageState extends State<_ProfilePage> {
         children: [
           Icon(icon, size: 18, color: colors.onSurfaceVariant),
           const SizedBox(width: 10),
-          Text(label, style: TextStyle(color: colors.onSurfaceVariant)),
+          T(label, style: TextStyle(color: colors.onSurfaceVariant)),
           const SizedBox(width: 12),
           Expanded(
             child: Text(
@@ -1656,8 +1719,7 @@ class _ProfilePageState extends State<_ProfilePage> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                'Help & support',
+              T('Help & support',
                 style: Theme.of(context).textTheme.titleLarge
                     ?.copyWith(fontWeight: FontWeight.w800),
               ),
@@ -1687,8 +1749,8 @@ class _ProfilePageState extends State<_ProfilePage> {
               ListTile(
                 contentPadding: EdgeInsets.zero,
                 leading: const Icon(Icons.email_outlined),
-                title: const Text('Email support'),
-                subtitle: const Text('support@pingo.app'),
+                title: const T('Email support'),
+                subtitle: const Text('raajan.works@gmail.com'),
                 onTap: () => Navigator.pop(sheetContext),
               ),
             ],
@@ -1710,8 +1772,7 @@ class _ProfilePageState extends State<_ProfilePage> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                'Security',
+              T('Security',
                 style: Theme.of(context).textTheme.titleLarge
                     ?.copyWith(fontWeight: FontWeight.w800),
               ),
@@ -1761,8 +1822,7 @@ class _ProfilePageState extends State<_ProfilePage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                'Data & privacy',
+              T('Data & privacy',
                 style: Theme.of(context).textTheme.titleLarge
                     ?.copyWith(fontWeight: FontWeight.w800),
               ),
@@ -1788,6 +1848,60 @@ class _ProfilePageState extends State<_ProfilePage> {
         ),
       ),
     );
+  }
+
+  Future<void> _chooseLanguage() async {
+    final code = await showDialog<String>(
+      context: context,
+      builder: (c) => SimpleDialog(children: [
+        for (final l in const [('en', 'English'), ('ne', 'नेपाली')])
+          SimpleDialogOption(
+              onPressed: () => Navigator.pop(c, l.$1), child: Text(l.$2)),
+      ]),
+    );
+    if (code == null) return;
+    appLang.value = code;
+    (await SharedPreferences.getInstance()).setString('pingo_lang', code);
+  }
+
+  Future<void> _deleteAccount() async {
+    final password = TextEditingController();
+    final entered = await showDialog<String>(
+      context: context,
+      builder: (c) => Disposer(controllers: [password], child: AlertDialog(
+        title: const T('Delete account'),
+        content: TextField(
+          controller: password,
+          obscureText: true,
+          decoration: const InputDecoration(
+            label: T('Password'),
+            helperText: 'This permanently deletes your account.',
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c), child: const T('Cancel')),
+          FilledButton(
+              onPressed: () => Navigator.pop(c, password.text),
+              child: const T('Delete')),
+        ],
+      )),
+    );
+    final user = _auth?.currentUser;
+    if (entered == null || entered.isEmpty || user?.email == null || !mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await user!.reauthenticateWithCredential(
+          EmailAuthProvider.credential(email: user.email!, password: entered));
+      final prefs = await SharedPreferences.getInstance();
+      final prefix = 'pingo_${user.uid}_';
+      await user.delete();
+      for (final key in prefs.getKeys().where((k) => k.startsWith(prefix)).toList()) {
+        await prefs.remove(key);
+      }
+    } catch (_) {
+      messenger.showSnackBar(const SnackBar(
+          content: Text('Could not delete. Check your password and internet.')));
+    }
   }
 
   Future<void> _showAppearance() async {
@@ -1844,8 +1958,7 @@ class _ProfilePageState extends State<_ProfilePage> {
             padding: const EdgeInsets.fromLTRB(20, 18, 20, 8),
             sliver: SliverList(
               delegate: SliverChildListDelegate([
-                Text(
-                  'Profile',
+                T('Profile',
                   style: text.headlineSmall?.copyWith(
                     fontWeight: FontWeight.w800,
                   ),
@@ -1930,8 +2043,7 @@ class _ProfilePageState extends State<_ProfilePage> {
                   ),
                 ),
                 const SizedBox(height: 24),
-                Text(
-                  'Account',
+                T('Account',
                   style: text.titleMedium?.copyWith(
                     fontWeight: FontWeight.w700,
                   ),
@@ -1957,8 +2069,7 @@ class _ProfilePageState extends State<_ProfilePage> {
                   ],
                 ),
                 const SizedBox(height: 20),
-                Text(
-                  'Preferences',
+                T('Preferences',
                   style: text.titleMedium?.copyWith(
                     fontWeight: FontWeight.w700,
                   ),
@@ -1981,14 +2092,26 @@ class _ProfilePageState extends State<_ProfilePage> {
                       title: 'Help & support',
                       onTap: _showHelp,
                     ),
+                    _ProfileMenuTile(
+                      icon: Icons.language_rounded,
+                      title: 'Language',
+                      onTap: _chooseLanguage,
+                    ),
                   ],
                 ),
                 const SizedBox(height: 20),
+                TextButton.icon(
+                  onPressed: _deleteAccount,
+                  icon: const Icon(Icons.delete_forever_rounded),
+                  label: const T('Delete account'),
+                  style: TextButton.styleFrom(
+                    foregroundColor: Theme.of(context).colorScheme.error),
+                ),
                 OutlinedButton.icon(
                   key: const Key('profile-sign-out'),
                   onPressed: () => _auth?.signOut(),
                   icon: const Icon(Icons.logout_rounded),
-                  label: const Text('Sign out'),
+                  label: const T('Sign out'),
                   style: OutlinedButton.styleFrom(
                     foregroundColor: colors.error,
                     minimumSize: const Size.fromHeight(52),
@@ -2123,7 +2246,7 @@ class _EditPersonalInformationDialogState
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Personal information'),
+      title: const T('Personal information'),
       content: SizedBox(
         width: 420,
         child: SingleChildScrollView(
@@ -2177,7 +2300,7 @@ class _EditPersonalInformationDialogState
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: const T('Cancel'),
         ),
         FilledButton(
           onPressed: () {
@@ -2192,7 +2315,7 @@ class _EditPersonalInformationDialogState
               ),
             );
           },
-          child: const Text('Save'),
+          child: const T('Save'),
         ),
       ],
     );
@@ -2248,7 +2371,7 @@ class _ProfileMenuTile extends StatelessWidget {
         backgroundColor: colors.surfaceContainerHighest,
         child: Icon(icon, size: 19, color: colors.onSurfaceVariant),
       ),
-      title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
+      title: T(title, style: const TextStyle(fontWeight: FontWeight.w600)),
       trailing: Icon(
         Icons.chevron_right_rounded,
         color: colors.onSurfaceVariant,
@@ -2301,8 +2424,7 @@ class _InsightsPage extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(20, 18, 20, 24),
           sliver: SliverList(
             delegate: SliverChildListDelegate([
-              Text(
-                'Insights',
+              T('Insights',
                 style: text.headlineSmall
                     ?.copyWith(fontWeight: FontWeight.w800),
               ),
@@ -2319,8 +2441,7 @@ class _InsightsPage extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      'Available balance',
+                    T('Available balance',
                       style: text.bodyMedium
                           ?.copyWith(color: colors.onPrimary),
                     ),
@@ -2362,8 +2483,17 @@ class _InsightsPage extends StatelessWidget {
                 color: colors.primary,
               ),
               const SizedBox(height: 20),
-              Text(
-                'Budget overview',
+              WeeklyReport([
+                for (final t in transactions)
+                  if (t.createdAt != null)
+                    (
+                      date: DateTime.fromMillisecondsSinceEpoch(t.createdAt!),
+                      amount: double.tryParse(t.amount.replaceAll(RegExp(r'[^\d.]'), '')) ?? 0,
+                      income: t.amount.startsWith('+'),
+                      category: t.subtitle,
+                    ),
+              ]),
+              T('Budget overview',
                 style: text.titleMedium
                     ?.copyWith(fontWeight: FontWeight.w700),
               ),
@@ -2420,7 +2550,7 @@ class _InsightMetric extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(title, style: Theme.of(context).textTheme.bodySmall),
+          T(title, style: Theme.of(context).textTheme.bodySmall),
           const SizedBox(height: 6),
           Text(
             value,
@@ -2471,8 +2601,7 @@ class _ActivityPageState extends State<_ActivityPage> {
           padding: const EdgeInsets.fromLTRB(20, 18, 20, 8),
           sliver: SliverList(
             delegate: SliverChildListDelegate([
-              Text(
-                'Activity',
+              T('Activity',
                 style: Theme.of(context).textTheme.headlineSmall?.copyWith(
                   fontWeight: FontWeight.w800,
                 ),
