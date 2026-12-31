@@ -12,7 +12,20 @@
           "package_name": "com.rajan21045.pingo"
         }
       },
-      "oauth_client": [],
+      "oauth_client": [
+        {
+          "client_id": "488570636664-rqnjk38dc81juv7ml1ivomo5usahnf1q.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.rajan21045.pingo",
+            "certificate_hash": "1d876e29c9e0bf0ecee977996ac31a5a663168a1"
+          }
+        },
+        {
+          "client_id": "488570636664-38vvj2j09ab5muvdesm9ms4c20oqfgh4.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
       "api_key": [
         {
           "current_key": "AIzaSyCju0bbIFfdwzcFyLUNwslODXylJp98-3U"
@@ -20,7 +33,12 @@
       ],
       "services": {
         "appinvite_service": {
-          "other_platform_oauth_client": []
+          "other_platform_oauth_client": [
+            {
+              "client_id": "488570636664-38vvj2j09ab5muvdesm9ms4c20oqfgh4.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
         }
       }
     }

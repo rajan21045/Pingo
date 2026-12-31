@@ -227,11 +227,17 @@ class _HomeScreenState extends State<HomeScreen> {
     showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
+      isScrollControlled: true,
       builder: (sheetContext) {
         final notifications = _transactions.take(5).toList();
-        return Padding(
-          padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
-          child: Column(
+        return SafeArea(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.78,
+            ),
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
+              child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -276,6 +282,8 @@ class _HomeScreenState extends State<HomeScreen> {
                   child: const T('Mark all as read'),
                 ),
             ],
+              ),
+            ),
           ),
         );
       },
@@ -1638,6 +1646,10 @@ class _ProfilePageState extends State<_ProfilePage> {
     bool budgetAlerts = preferences.getBool('pingo_${uid}_budget_alerts') ?? true;
     bool productUpdates =
         preferences.getBool('pingo_${uid}_product_updates') ?? false;
+    bool emailAnalysis =
+        preferences.getBool('pingo_${uid}_email_analysis') ?? false;
+    String analysisFrequency =
+        preferences.getString('pingo_${uid}_analysis_frequency') ?? 'weekly';
     if (!mounted) return;
     await showModalBottomSheet<void>(
       context: context,
@@ -1678,6 +1690,48 @@ class _ProfilePageState extends State<_ProfilePage> {
                   onChanged: (value) =>
                       setSheetState(() => productUpdates = value),
                 ),
+                const Divider(height: 24),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Email me spending analysis'),
+                  subtitle: const Text(
+                    'Choose how often you want a summary and a practical suggestion.',
+                  ),
+                  value: emailAnalysis,
+                  onChanged: (value) =>
+                      setSheetState(() => emailAnalysis = value),
+                ),
+                if (emailAnalysis) ...[
+                  Padding(
+                    padding: const EdgeInsets.only(left: 16, right: 8),
+                    child: DropdownButtonFormField<String>(
+                      initialValue: analysisFrequency,
+                      decoration: const InputDecoration(
+                        labelText: 'Analysis frequency',
+                        prefixIcon: Icon(Icons.schedule_rounded),
+                      ),
+                      items: const [
+                        DropdownMenuItem(
+                          value: 'daily',
+                          child: Text('Daily analysis'),
+                        ),
+                        DropdownMenuItem(
+                          value: 'weekly',
+                          child: Text('Weekly analysis'),
+                        ),
+                      ],
+                      onChanged: (value) => setSheetState(
+                        () => analysisFrequency = value ?? 'weekly',
+                      ),
+                    ),
+                  ),
+                  const Padding(
+                    padding: EdgeInsets.fromLTRB(16, 10, 8, 0),
+                    child: Text(
+                      'Each report can include a spending summary and a suggestion, such as reviewing your highest-spend category. Your choice is saved here; automatic email delivery needs a mail service.',
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 8),
                 FilledButton(
                   onPressed: () async {
@@ -1692,6 +1746,14 @@ class _ProfilePageState extends State<_ProfilePage> {
                     await preferences.setBool(
                       'pingo_${uid}_product_updates',
                       productUpdates,
+                    );
+                    await preferences.setBool(
+                      'pingo_${uid}_email_analysis',
+                      emailAnalysis,
+                    );
+                    await preferences.setString(
+                      'pingo_${uid}_analysis_frequency',
+                      analysisFrequency,
                     );
                     if (sheetContext.mounted) Navigator.pop(sheetContext);
                   },
@@ -1750,7 +1812,7 @@ class _ProfilePageState extends State<_ProfilePage> {
                 contentPadding: EdgeInsets.zero,
                 leading: const Icon(Icons.email_outlined),
                 title: const T('Email support'),
-                subtitle: const Text('raajan.works@gmail.com'),
+                subtitle: const Text('prabin.codes@outlook.com'),
                 onTap: () => Navigator.pop(sheetContext),
               ),
             ],
@@ -1966,9 +2028,16 @@ class _ProfilePageState extends State<_ProfilePage> {
                 const SizedBox(height: 18),
                 Container(
                   width: double.infinity,
-                  padding: const EdgeInsets.fromLTRB(18, 22, 18, 18),
+                  padding: const EdgeInsets.fromLTRB(18, 24, 18, 18),
                   decoration: BoxDecoration(
-                    color: colors.surfaceContainerLow,
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [
+                        colors.primaryContainer.withValues(alpha: 0.72),
+                        colors.surfaceContainerLow,
+                      ],
+                    ),
                     borderRadius: BorderRadius.circular(24),
                     border: Border.all(color: colors.outlineVariant),
                   ),

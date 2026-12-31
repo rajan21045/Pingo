@@ -69,6 +69,24 @@ class _AuthScreenState extends State<AuthScreen> {
     }
   }
 
+  Future<void> _signInWithGoogle() async {
+    setState(() {
+      _isSubmitting = true;
+      _errorMessage = null;
+    });
+    try {
+      await FirebaseAuth.instance.signInWithProvider(GoogleAuthProvider());
+    } on FirebaseAuthException catch (error) {
+      if (error.code != 'popup-closed-by-user' && error.code != 'cancelled') {
+        setState(() => _errorMessage = _authErrorMessage(error));
+      }
+    } catch (_) {
+      setState(() => _errorMessage = 'Google sign-in could not be completed.');
+    } finally {
+      if (mounted) setState(() => _isSubmitting = false);
+    }
+  }
+
   String _authErrorMessage(FirebaseAuthException error) {
     switch (error.code) {
       case 'invalid-email':
@@ -236,6 +254,15 @@ class _AuthScreenState extends State<AuthScreen> {
                               child: CircularProgressIndicator(strokeWidth: 2),
                             )
                           : Text(_isLogin ? 'Log in' : 'Sign up'),
+                    ),
+                    const SizedBox(height: 12),
+                    OutlinedButton.icon(
+                      onPressed: _isSubmitting ? null : _signInWithGoogle,
+                      icon: const Icon(Icons.g_mobiledata_rounded, size: 28),
+                      label: const Text('Continue with Google'),
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size.fromHeight(52),
+                      ),
                     ),
                     const SizedBox(height: 8),
                     TextButton(

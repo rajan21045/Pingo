@@ -24,8 +24,13 @@ class _BootState extends State<Boot> {
   late final Future<void> _ready = _start();
 
   Future<void> _start() async {
-    await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
-    final prefs = await SharedPreferences.getInstance();
+    // Preference disk I/O is independent of Firebase; run both startup tasks
+    // together instead of serializing them on the first frame.
+    final results = await Future.wait<Object>([
+      Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform),
+      SharedPreferences.getInstance(),
+    ]);
+    final prefs = results[1] as SharedPreferences;
     appLang.value = prefs.getString('pingo_lang') ?? 'en';
   }
 
